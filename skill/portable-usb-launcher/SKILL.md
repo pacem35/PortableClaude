@@ -90,9 +90,11 @@ USB: tell the owner rather than patching Anthropic's app.
    `### <launcher> x.y.z` subheading and Added/Changed/Fixed/Removed lists, plus the
    compare link at the bottom. Write entries for the user, not the code.
 3. Work on a branch and open a pull request; don't push to `main` directly.
-4. After merge, a `vX.Y.Z` tag makes GitHub Actions (`.github/workflows/build.yml`)
-   build on Windows, run tests, and publish a release with both `.exe` files and the
-   changelog section as notes. Push a tag only when the owner asks.
+4. After merge, the owner publishes a release in GitHub's web page (Releases → Draft a
+   new release → new tag `vX.Y.Z` on `main` → paste the changelog section → Publish).
+   `.github/workflows/build.yml` runs on `release: published`, builds on Windows, runs
+   tests, and uploads `Claude-Desktop-USB.exe`, `Claude-USB.exe` and `SHA256SUMS.txt`.
+   Claude Code sessions can't create releases or push tags, so leave Publish to the owner.
 
 ## Talking to the owner
 

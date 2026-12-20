@@ -1,2 +1,82 @@
 # PortableClaude
-Portable Claude App
+
+Run Claude for Windows from a USB drive, with nothing installed on the PC.
+
+> **Unofficial.** This project is not made, endorsed or supported by Anthropic.
+> Anthropic doesn't offer a portable Claude Desktop, so an app update can break
+> this at any time.
+
+There are two launchers. Put either one on a USB drive and double-click it.
+
+| | **Claude Desktop USB** (`desktop-usb/`) | **Claude USB** (`web-launcher/`) |
+|---|---|---|
+| What opens | The real Claude Desktop app | claude.ai in its own window |
+| Size on the USB | about 1 GB after first run | about 2 MB |
+| Needs | Internet for the first download | Edge, Chrome or Brave on the PC |
+| Desktop features (Code, MCP, extensions) | Yes, except Cowork | No |
+| Speed on a slow USB | Slower to open | Fast |
+| Status | Tested in a Windows emulator only | Tested in a Windows emulator only |
+
+## Quick start
+
+1. Download the `.exe` from [Releases](../../releases), or build it (below).
+2. Copy it to a USB drive. For the desktop version, use a USB 3 drive with at least 1.5 GB free.
+3. Double-click it.
+   - Windows may say **"Windows protected your PC"** because the file isn't code-signed.
+     Choose **More info**, then **Run anyway**.
+   - **Claude Desktop USB** asks before downloading the official app from Anthropic
+     (about 320 MB) onto the USB. It checks Anthropic's signature before using it.
+4. Sign in. You sign in once on each PC, because Windows ties saved sign-ins to one PC.
+
+**Before unplugging:** quit Claude from its icon by the clock (closing the window
+can leave it running), wait about 10 seconds, then eject the drive.
+
+## What it leaves on the PC
+
+Both launchers keep your data on the USB, and the desktop version puts back
+every Windows setting it changed when you quit (see
+[docs/how-it-works.md](docs/how-it-works.md)). They are **not** invisible:
+
+- Windows keeps its own records of USB drives and of programs that were run.
+- Your browser keeps its history from signing in.
+- Claude may leave some logs or temporary files, and the Code feature can save files on the PC.
+
+Work and shared computers may block programs or USB drives. Get your IT
+department's approval before using it on one.
+
+## What doesn't work
+
+- **Cowork** needs a Windows service that only an administrator install can set up.
+- **Faster replies:** Claude's answers are generated on Anthropic's servers, so the PC doesn't change their speed.
+- **PCs that already have Claude installed:** use the installed app there, since the two compete for the sign-in link.
+- Only 64-bit Windows 10 (2004) or later is supported.
+
+## Building
+
+Requires [Go](https://go.dev/dl/) 1.26 or later and Python 3. Works on Linux,
+macOS or Windows (Git Bash); no Windows machine is needed to build.
+
+```bash
+scripts/build.sh          # builds both into dist/
+cd desktop-usb && GOOS=windows go test ./...   # tests run on Windows (or under Wine)
+```
+
+Every push and pull request is built by GitHub Actions. Pushing a tag such as
+`v1.1.1` builds both launchers and publishes them as a release, with notes
+taken from [CHANGELOG.md](CHANGELOG.md).
+
+## Repository layout
+
+```
+desktop-usb/        Claude Desktop USB launcher (Go)
+web-launcher/       claude.ai window launcher (Go)
+scripts/            build.sh, the USB run flag helper, and inspect-package.py
+                    (checks a new Claude Desktop version for breaking changes)
+docs/               how-it-works.md: design, bridge, cleanup, testing notes
+skill/              a Claude skill for maintaining this project
+.github/workflows/  CI build and release
+```
+
+## License
+
+No license has been chosen yet, so by default others may view the code but not reuse it.

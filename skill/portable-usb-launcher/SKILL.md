@@ -1,5 +1,5 @@
 ---
-name: portable-claude-usb
+name: portable-usb-launcher
 description: Build, test, update and release PortableClaude (github.com/pacem35/PortableClaude), the USB launchers that run Claude Desktop or claude.ai on Windows without installing. Use for any change, bug, new Claude Desktop version or release of it.
 ---
 

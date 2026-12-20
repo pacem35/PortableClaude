@@ -5,6 +5,9 @@ Each launcher has its own version number.
 
 ## [Unreleased]
 
+### Changed
+- Releases are now made from GitHub's Releases page; the build attaches both launchers automatically.
+
 ## [1.1.1] - 2026-12-20
 
 ### Claude Desktop USB 1.1.1

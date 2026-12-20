@@ -61,9 +61,10 @@ scripts/build.sh          # builds both into dist/
 cd desktop-usb && GOOS=windows go test ./...   # tests run on Windows (or under Wine)
 ```
 
-Every push and pull request is built by GitHub Actions. Pushing a tag such as
-`v1.1.1` builds both launchers and publishes them as a release, with notes
-taken from [CHANGELOG.md](CHANGELOG.md).
+Every push and pull request is built by GitHub Actions. To release, publish a
+new release on GitHub (**Releases → Draft a new release**) with a tag such as
+`v1.1.1`. The workflow then builds both launchers on Windows and attaches them,
+with checksums, a couple of minutes later.
 
 ## Repository layout
 

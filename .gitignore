@@ -1,0 +1,10 @@
+# Build output
+dist/
+*.exe
+*.syso
+
+# What the launchers create on the USB when run from a checkout
+ClaudeDesktopApp/
+ClaudeDesktopApp.*
+ClaudeDesktopData/
+ClaudeData/

@@ -15,11 +15,12 @@ Each launcher has its own version number.
 #### Added
 - Claude now updates itself. While it is open, the launcher downloads and checks new
   versions in the background, then switches to them when Claude is closed.
-- An interrupted download continues where it stopped, even on another day.
+- An interrupted download or unpacking continues where it stopped, even on another day.
 - Double-clicking the launcher when an update is ready explains how to switch right away.
 - `ClaudeDesktopData\updates.log` on the USB records what the updater did.
 
 #### Changed
+- Unpacking reads and writes in large pieces, which is faster on a slow USB drive.
 - No more question about updating at startup, and no waiting for a check.
 - The whole downloaded package must now carry Anthropic's signature, not only `claude.exe`.
 

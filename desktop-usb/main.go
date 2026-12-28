@@ -229,7 +229,8 @@ func alreadyUnpacked(e *zip.File, out string) bool {
 }
 
 // extract unpacks only the app/ folder. MSIX names are percent-encoded.
-// Files that are already there and complete are kept.func extract(pkg, dst string) error {
+// Files that are already there and complete are kept.
+func extract(pkg, dst string) error {
 	z, err := zip.OpenReader(pkg)
 	if err != nil {
 		return err
@@ -241,7 +242,8 @@ func alreadyUnpacked(e *zip.File, out string) bool {
 	z.RegisterDecompressor(zip.Store, func(r io.Reader) io.ReadCloser {
 		return io.NopCloser(bufio.NewReaderSize(r, chunk))
 	})
-	w := bufio.NewWriterSize(nil, chunk)	p := &progress{label: "Unpacking  ", last: -1}
+	w := bufio.NewWriterSize(nil, chunk)
+	p := &progress{label: "Unpacking  ", last: -1}
 	for _, e := range z.File {
 		if strings.HasPrefix(e.Name, "app/") {
 			p.total += int64(e.UncompressedSize64)
@@ -266,7 +268,8 @@ func alreadyUnpacked(e *zip.File, out string) bool {
 			p.add(int64(e.UncompressedSize64))
 			continue
 		}
-		in, err := e.Open()		if err != nil {
+		in, err := e.Open()
+		if err != nil {
 			return err
 		}
 		f, err := os.Create(out)
@@ -274,11 +277,12 @@ func alreadyUnpacked(e *zip.File, out string) bool {
 			in.Close()
 			return err
 		}
-		w.Reset(f)
+		w.Reset(struct{ io.Writer }{f}) // hides f.ReadFrom, which would skip the buffer
 		_, err = io.Copy(w, io.TeeReader(in, p)) // zip reader checks the CRC
 		if err == nil {
 			err = w.Flush()
-		}		in.Close()
+		}
+		in.Close()
 		if err == nil {
 			err = f.Sync() // the drive may be pulled soon after
 		}
@@ -329,6 +333,7 @@ const versionFile = "usb-version.txt"
 
 // unpackingFile names the version being unpacked, so it can be continued.
 const unpackingFile = "usb-unpacking.txt"
+
 func newDir() string { return appDir + ".new" }
 func oldDir() string { return appDir + ".old" }
 

@@ -8,6 +8,25 @@ Each launcher has its own version number.
 ### Changed
 - Releases are now made from GitHub's Releases page; the build attaches both launchers automatically.
 
+## [1.2.0] - 2026-12-27
+
+### Claude Desktop USB 1.2.0
+
+#### Added
+- Claude now updates itself. While it is open, the launcher downloads and checks new
+  versions in the background, then switches to them when Claude is closed.
+- An interrupted download or unpacking continues where it stopped, even on another day.
+- Double-clicking the launcher when an update is ready explains how to switch right away.
+- `ClaudeDesktopData\updates.log` on the USB records what the updater did.
+
+#### Changed
+- Unpacking reads and writes in large pieces, which is faster on a slow USB drive.
+- No more question about updating at startup, and no waiting for a check.
+- The whole downloaded package must now carry Anthropic's signature, not only `claude.exe`.
+
+#### Fixed
+- If the drive is pulled while switching versions, the next start finishes or undoes it.
+
 ## [1.1.1] - 2026-12-20
 
 ### Claude Desktop USB 1.1.1
@@ -60,7 +79,8 @@ Each launcher has its own version number.
 - Opens claude.ai in an app window using the PC's Edge, Chrome or Brave.
 - Keeps the browser profile on the USB, one per PC and user.
 
-[Unreleased]: https://github.com/pacem35/PortableClaude/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/pacem35/PortableClaude/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/pacem35/PortableClaude/releases/tag/v1.2.0
 [1.1.1]: https://github.com/pacem35/PortableClaude/releases/tag/v1.1.1
 [1.1.0]: https://github.com/pacem35/PortableClaude/releases/tag/v1.1.0
 [1.0.0]: https://github.com/pacem35/PortableClaude/releases/tag/v1.0.0

@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -130,6 +131,8 @@ func closeConsole() {
 	windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
 }
 
+// download fetches u into dst. A partial file left by an earlier try is
+// continued, so short sessions still finish an update in the end.
 func download(u, dst string) error {
 	// Give up if nothing arrives for a minute, rather than hanging forever.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -137,24 +140,54 @@ func download(u, dst string) error {
 	const limit = time.Minute
 	stall := time.AfterFunc(limit, cancel)
 	defer stall.Stop()
+	f, err := os.OpenFile(dst, os.O_RDWR|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	have, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return err
+	}
+	if have > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
 	}
 	r, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer r.Body.Close()
-	if r.StatusCode != 200 {
+	switch {
+	case have > 0 && r.StatusCode == http.StatusPartialContent &&
+		strings.HasPrefix(r.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", have)):
+		// continuing
+	case r.StatusCode == http.StatusOK:
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		have = 0
+	case have > 0 && (r.StatusCode == http.StatusPartialContent || r.StatusCode == http.StatusRequestedRangeNotSatisfiable):
+		// The partial file doesn't fit what the server has: start over.
+		f.Close()
+		if err := os.Remove(dst); err != nil {
+			return err
+		}
+		return download(u, dst)
+	default:
 		return fmt.Errorf("server answered %s", r.Status)
 	}
-	f, err := os.Create(dst)
-	if err != nil {
-		return err
+	p := &progress{label: "Downloading", last: -1, tick: func() { stall.Reset(limit) }}
+	if r.ContentLength > 0 {
+		p.done, p.total = have, have+r.ContentLength
 	}
-	defer f.Close()
-	n, err := io.Copy(f, io.TeeReader(r.Body, &progress{label: "Downloading", total: r.ContentLength, last: -1, tick: func() { stall.Reset(limit) }}))
+	n, err := io.Copy(f, io.TeeReader(r.Body, p))
 	if ctx.Err() != nil {
 		return errors.New("the download stalled; check the internet connection and try again")
 	}
@@ -163,6 +196,9 @@ func download(u, dst string) error {
 	}
 	if r.ContentLength > 0 && n != r.ContentLength {
 		return errors.New("the download was cut short")
+	}
+	if err := f.Sync(); err != nil {
+		return err
 	}
 	return f.Close()
 }
@@ -206,6 +242,9 @@ func extract(pkg, dst string) error {
 		}
 		_, err = io.Copy(f, io.TeeReader(in, p)) // zip reader checks the CRC
 		in.Close()
+		if err == nil {
+			err = f.Sync() // the drive may be pulled soon after
+		}
 		if e2 := f.Close(); err == nil {
 			err = e2
 		}
@@ -217,7 +256,8 @@ func extract(pkg, dst string) error {
 }
 
 // verifySigned checks the Windows signature is valid and is Anthropic's.
-func verifySigned(exe string) error {
+// It is a variable so that tests can replace it.
+var verifySigned = func(exe string) error {
 	ps := filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
 	c := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command",
 		`$s = Get-AuthenticodeSignature -LiteralPath $env:CLAUDE_USB_CHECK; "$($s.Status)|$($s.SignerCertificate.GetNameInfo('SimpleName',$false))"`)
@@ -242,47 +282,218 @@ func freeSpace(dir string) uint64 {
 	return free
 }
 
-func install(pkgURL, version string) error {
+// ---------- updates ----------
+//
+// A new version is prepared in ClaudeDesktopApp.new while Claude is open, and
+// swapped in when Claude is closed. usb-version.txt is written last, so a
+// folder without it is unfinished and is never used.
+
+const versionFile = "usb-version.txt"
+
+func newDir() string { return appDir + ".new" }
+func oldDir() string { return appDir + ".old" }
+
+// readyVersion returns the version in dir, or "" if it isn't complete.
+func readyVersion(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, versionFile))
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(dir, "claude.exe")); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// stagedUpdate returns the prepared version if it is newer than the current one.
+func stagedUpdate() string {
+	if v := readyVersion(newDir()); v != "" && newer(v, readyVersion(appDir)) {
+		return v
+	}
+	return ""
+}
+
+// removePackages deletes downloaded packages, except those whose name starts with keep.
+func removePackages(keep string) {
+	base := filepath.Base(appDir) + "."
+	files, _ := os.ReadDir(filepath.Dir(appDir))
+	for _, f := range files {
+		n := f.Name()
+		if !f.IsDir() && strings.HasPrefix(n, base) && (strings.HasSuffix(n, ".msix") || strings.HasSuffix(n, ".msix.part")) &&
+			(keep == "" || !strings.HasPrefix(n, keep)) {
+			os.Remove(filepath.Join(filepath.Dir(appDir), n))
+		}
+	}
+}
+
+// stage downloads, checks and unpacks a version next to the current one.
+func stage(pkgURL, version string) error {
 	if freeSpace(root) < 1500<<20 {
 		return errors.New("about 1.5 GB of free space is needed on the USB")
 	}
-	openConsole()
-	defer closeConsole()
-	fmt.Fprintf(con, "Getting Claude Desktop %s from Anthropic.\nKeep the USB plugged in; slow drives can take a while.\n\n", version)
-	pkg, tmp := appDir+".msix", appDir+".new"
-	defer os.Remove(pkg)
+	pkg, tmp := appDir+"."+version+".msix", newDir()
+	removePackages(filepath.Base(pkg))
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
-	if err := download(pkgURL, pkg); err != nil {
-		return err
-	}
-	fmt.Fprintln(con)
-	if err := extract(pkg, tmp); err != nil {
-		os.RemoveAll(tmp)
-		return err
-	}
-	fmt.Fprintln(con, "\n  Checking Anthropic's signature...")
-	if err := verifySigned(filepath.Join(tmp, "claude.exe")); err != nil {
-		os.RemoveAll(tmp)
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "usb-version.txt"), []byte(version), 0o644); err != nil {
-		return err
-	}
-	old := appDir + ".old"
-	os.RemoveAll(old)
-	if _, err := os.Stat(appDir); err == nil {
-		if err := os.Rename(appDir, old); err != nil {
+	if _, err := os.Stat(pkg); err != nil {
+		if err := download(pkgURL, pkg+".part"); err != nil {
+			return err
+		}
+		if err := os.Rename(pkg+".part", pkg); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(tmp, appDir); err != nil {
-		os.Rename(old, appDir)
+	fmt.Fprintln(con, "\n  Checking Anthropic's signature...")
+	if err := verifySigned(pkg); err != nil { // covers every file in the package
+		os.Remove(pkg)
 		return err
 	}
-	os.RemoveAll(old)
+	err := extract(pkg, tmp)
+	if err == nil {
+		err = verifySigned(filepath.Join(tmp, "claude.exe"))
+	}
+	if err == nil {
+		err = writeSynced(filepath.Join(tmp, versionFile), version)
+	}
+	os.Remove(pkg)
+	if err != nil {
+		os.RemoveAll(tmp)
+	}
+	return err
+}
+
+func writeSynced(name, s string) error {
+	f, err := os.Create(name)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(s)
+	if err == nil {
+		err = f.Sync()
+	}
+	if e2 := f.Close(); err == nil {
+		err = e2
+	}
+	return err
+}
+
+// renameRetry waits out antivirus programs that hold new files for a moment.
+func renameRetry(from, to string) (err error) {
+	for i := 0; i < 10; i++ {
+		if err = os.Rename(from, to); err == nil {
+			return nil
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return err
+}
+
+// apply swaps the prepared version in. Claude must be closed.
+func apply() error {
+	if readyVersion(newDir()) == "" {
+		return errors.New("the new version isn't complete")
+	}
+	releaseImages()
+	if err := os.RemoveAll(oldDir()); err != nil {
+		return err
+	}
+	if _, err := os.Stat(appDir); err == nil {
+		if err := renameRetry(appDir, oldDir()); err != nil {
+			return err
+		}
+	}
+	if err := renameRetry(newDir(), appDir); err != nil {
+		os.Rename(oldDir(), appDir)
+		return err
+	}
+	os.RemoveAll(oldDir())
 	return nil
+}
+
+// recoverSwap finishes or undoes a swap that was cut off, for example by
+// pulling the drive between the two renames.
+func recoverSwap() {
+	if _, err := os.Stat(appDir); err == nil {
+		return
+	}
+	if readyVersion(newDir()) != "" {
+		if os.Rename(newDir(), appDir) == nil {
+			return
+		}
+	}
+	if readyVersion(oldDir()) != "" {
+		os.Rename(oldDir(), appDir)
+	}
+}
+
+// note adds a line to the update log on the USB.
+func note(format string, a ...any) {
+	name := filepath.Join(root, "ClaudeDesktopData", "updates.log")
+	if st, err := os.Stat(name); err == nil && st.Size() > 256<<10 {
+		os.Remove(name)
+	}
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, time.Now().Format("2006-01-02 15:04:05 ")+format+"\r\n", a...)
+}
+
+// updating is held while the update folders are being changed.
+var updating sync.Mutex
+
+// checkOnce prepares the newest version if this USB doesn't have it yet.
+func checkOnce() error {
+	updating.Lock()
+	defer updating.Unlock()
+	if readyVersion(appDir) != "" {
+		os.RemoveAll(oldDir()) // left over from an interrupted swap
+	}
+	u, v, err := latest(30 * time.Second)
+	if err != nil {
+		return err
+	}
+	if !newer(v, readyVersion(appDir)) || !newer(v, readyVersion(newDir())) {
+		return nil
+	}
+	note("downloading %s", v)
+	if err := stage(u, v); err != nil {
+		return err
+	}
+	note("%s is ready; it is used after Claude is closed", v)
+	return nil
+}
+
+// keepUpdated runs for as long as the launcher does.
+func keepUpdated() {
+	time.Sleep(time.Minute) // let Claude finish opening first
+	for {
+		wait := 4 * time.Hour
+		if err := checkOnce(); err != nil {
+			note("update check: %v", err)
+			wait = 15 * time.Minute
+		}
+		time.Sleep(wait)
+	}
+}
+
+// applyStaged swaps in a prepared update, if there is one and nothing is busy.
+func applyStaged() {
+	if !updating.TryLock() {
+		return // still downloading; it continues next time
+	}
+	defer updating.Unlock()
+	v := stagedUpdate()
+	if v == "" || appRunning(claudeExe) {
+		return
+	}
+	if err := apply(); err != nil {
+		note("could not switch to %s: %v", v, err)
+		return
+	}
+	note("switched to %s", v)
 }
 
 // ---------- preload into memory ----------
@@ -379,6 +590,9 @@ func loadImage(f string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	imagesMu.Lock()
+	images = append(images, base)
+	imagesMu.Unlock()
 	var last windows.MemoryBasicInformation
 	for a := base; windows.VirtualQuery(a, &last, unsafe.Sizeof(last)) == nil && last.AllocationBase == base; a = last.BaseAddress + last.RegionSize {
 		if last.State != windows.MEM_COMMIT || last.Protect&(windows.PAGE_NOACCESS|windows.PAGE_GUARD) != 0 {
@@ -388,6 +602,21 @@ func loadImage(f string) (int64, error) {
 		prefetch.Call(uintptr(windows.CurrentProcess()), 1, uintptr(unsafe.Pointer(&rng)), 0)
 	}
 	return st.Size(), nil
+}
+
+var (
+	imagesMu sync.Mutex
+	images   []uintptr
+)
+
+// releaseImages lets go of the mapped files, so their folder can be renamed.
+func releaseImages() {
+	imagesMu.Lock()
+	defer imagesMu.Unlock()
+	for _, b := range images {
+		windows.UnmapViewOfFile(b)
+	}
+	images = nil
 }
 
 var prefetch = windows.NewLazySystemDLL("kernel32.dll").NewProc("PrefetchVirtualMemory")
@@ -611,41 +840,56 @@ func main() {
 		fail("Could not write to the USB drive. Check that it isn't full or write-protected.\n\n" + err.Error())
 	}
 
-	// A second double-click just brings the open window forward.
+	rn, _ := windows.UTF16PtrFromString(`Local\ClaudeDesktopUSBReopen`)
+	reopen, _ := windows.CreateEvent(nil, 0, 0, rn) // shared by both launchers
+
+	// A second double-click brings the open window forward, or explains how to
+	// switch to an update that is ready.
 	mn, _ := windows.UTF16PtrFromString(`Local\ClaudeDesktopUSB`)
 	if _, err := windows.CreateMutex(nil, false, mn); errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
-		if appRunning(claudeExe) {
-			startClaude()
+		if !appRunning(claudeExe) {
+			return
 		}
+		if v := stagedUpdate(); v != "" && box("Claude Desktop "+v+" is ready.\n\nChoose OK, then right-click Claude's icon by the clock and choose Quit. "+
+			"Claude will reopen by itself as the new version.\n\nChoose Cancel to keep working for now.",
+			windows.MB_OKCANCEL|windows.MB_ICONINFORMATION) == 1 {
+			windows.SetEvent(reopen)
+			return
+		}
+		startClaude()
 		return
 	}
 
-	have, _ := os.ReadFile(filepath.Join(appDir, "usb-version.txt"))
-	installed := strings.TrimSpace(string(have))
-	if _, err := os.Stat(claudeExe); err != nil {
-		installed = ""
-	}
-	if installed == "" {
-		if box("This downloads the official Claude Desktop app from Anthropic (about 320 MB) onto this USB drive. It only happens once.\n\nNothing is installed on this PC. Continue?",
+	recoverSwap()
+	if readyVersion(appDir) == "" {
+		if box("This downloads the official Claude Desktop app from Anthropic (about 320 MB) onto this USB drive. After this, it keeps itself up to date.\n\nNothing is installed on this PC. Continue?",
 			windows.MB_OKCANCEL|windows.MB_ICONINFORMATION) != 1 {
 			return
 		}
 		u, v, err := latest(30 * time.Second)
 		if err == nil {
-			err = install(u, v)
+			openConsole()
+			fmt.Fprintf(con, "Getting Claude Desktop %s from Anthropic.\nKeep the USB plugged in; slow drives can take a while.\n\n", v)
+			if err = stage(u, v); err == nil {
+				err = apply()
+			}
+			closeConsole()
 		}
 		if err != nil {
 			fail("Claude Desktop could not be set up on the USB.\n\n" + err.Error())
 		}
-	} else if u, v, err := latest(4 * time.Second); err == nil && newer(v, installed) && !appRunning(claudeExe) {
-		if box("Claude Desktop "+v+" is available (this USB has "+installed+").\n\nUpdate now? Choose No to open the current version.",
-			windows.MB_YESNO|windows.MB_ICONQUESTION) == 6 {
-			if err := install(u, v); err != nil {
-				box("The update didn't finish, so the current version will open.\n\n"+err.Error(), windows.MB_ICONWARNING)
-			}
-		}
+	} else {
+		applyStaged()
 	}
 
+	go keepUpdated()
+	for runClaude(reopen) {
+	}
+}
+
+// runClaude opens Claude, waits until it is closed, tidies up and swaps in an
+// update if one is ready. It reports whether Claude should be opened again.
+func runClaude(reopen windows.Handle) bool {
 	// Remember this PC's settings on the USB, so that a yanked drive or a crash
 	// can still be tidied up the next time it is used here.
 	stateFile := filepath.Join(dataDir, "usb-bridge-restore.json")
@@ -672,8 +916,12 @@ func main() {
 	}
 	go loadAll(rest, nil)
 	// Stay until the app has been gone for a few seconds (it may restart itself).
+	var asked time.Time
 	for gone := 0; gone < 5; {
 		time.Sleep(time.Second)
+		if s, _ := windows.WaitForSingleObject(reopen, 0); s == windows.WAIT_OBJECT_0 {
+			asked = time.Now()
+		}
 		if appRunning(claudeExe) {
 			gone = 0
 			holdBridge()
@@ -683,4 +931,6 @@ func main() {
 	}
 	cleanup(before)
 	os.Remove(stateFile)
+	applyStaged()
+	return time.Since(asked) < 10*time.Minute
 }

@@ -1,6 +1,17 @@
 package main
 
-import "testing"
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestNewer(t *testing.T) {
 	cases := []struct {
@@ -38,5 +49,139 @@ func TestOursIgnoresDriveLetter(t *testing.T) {
 		if got := ours(c.s); got != c.want {
 			t.Errorf("ours(%q) = %v, want %v", c.s, got, c.want)
 		}
+	}
+}
+
+// setup makes an empty USB folder with a current version in it.
+func setup(t *testing.T, version string) {
+	root = t.TempDir()
+	appDir = filepath.Join(root, "ClaudeDesktopApp")
+	dataDir = filepath.Join(root, "ClaudeDesktopData", "PC_me")
+	claudeExe = filepath.Join(appDir, "claude.exe")
+	os.MkdirAll(dataDir, 0o755)
+	makeVersion(t, appDir, version)
+	old := verifySigned
+	verifySigned = func(string) error { return nil }
+	t.Cleanup(func() { verifySigned = old })
+}
+
+func makeVersion(t *testing.T, dir, version string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "claude.exe"), []byte("app "+version), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, versionFile), []byte(version), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func servePackage(t *testing.T, ranges *[]string) *httptest.Server {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for n, s := range map[string]string{"app/claude.exe": "new app", "app/resources/%40ant/x.js": "x", "other.txt": "no"} {
+		w, _ := z.Create(n)
+		w.Write([]byte(s))
+	}
+	z.Close()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*ranges = append(*ranges, r.Header.Get("Range"))
+		http.ServeContent(w, r, "p.msix", time.Time{}, bytes.NewReader(b.Bytes()))
+	}))
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestStageThenSwap(t *testing.T) {
+	setup(t, "1.0")
+	var ranges []string
+	s := servePackage(t, &ranges)
+	if err := stage(s.URL, "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readyVersion(appDir); got != "1.0" {
+		t.Fatalf("staging changed the current version to %q", got)
+	}
+	if got := stagedUpdate(); got != "2.0" {
+		t.Fatalf("staged %q", got)
+	}
+	applyStaged()
+	if got := readyVersion(appDir); got != "2.0" {
+		t.Fatalf("current version is %q after the swap", got)
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "resources", "@ant", "x.js")); err != nil {
+		t.Error(err)
+	}
+	left, _ := os.ReadDir(root)
+	for _, f := range left {
+		if strings.HasPrefix(f.Name(), "ClaudeDesktopApp.") {
+			t.Errorf("left behind: %s", f.Name())
+		}
+	}
+}
+
+func TestDownloadContinues(t *testing.T) {
+	setup(t, "1.0")
+	var ranges []string
+	s := servePackage(t, &ranges)
+	whole := filepath.Join(root, "whole")
+	if err := download(s.URL, whole); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.ReadFile(whole)
+	for _, have := range []int{50, len(want), len(want) + 10} { // partial, complete, too long
+		part := filepath.Join(root, "part")
+		b := append(append([]byte{}, want...), make([]byte, 10)...)[:have]
+		os.WriteFile(part, b, 0o644)
+		if err := download(s.URL, part); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := os.ReadFile(part); !bytes.Equal(got, want) {
+			t.Errorf("starting with %d bytes gave the wrong file", have)
+		}
+	}
+	if ranges[1] != "bytes=50-" {
+		t.Errorf("did not continue: %q", ranges)
+	}
+}
+
+func TestBadSignatureKeepsCurrent(t *testing.T) {
+	setup(t, "1.0")
+	verifySigned = func(string) error { return errors.New("bad") }
+	var ranges []string
+	if err := stage(servePackage(t, &ranges).URL, "2.0"); err == nil {
+		t.Fatal("accepted a bad signature")
+	}
+	if readyVersion(appDir) != "1.0" || stagedUpdate() != "" {
+		t.Error("a rejected package was kept")
+	}
+}
+
+func TestUnfinishedOrOlderIsIgnored(t *testing.T) {
+	setup(t, "2.0")
+	makeVersion(t, newDir(), "1.0")
+	if v := stagedUpdate(); v != "" {
+		t.Errorf("offered older version %q", v)
+	}
+	makeVersion(t, newDir(), "3.0")
+	os.Remove(filepath.Join(newDir(), versionFile))
+	if v := stagedUpdate(); v != "" {
+		t.Errorf("offered unfinished version %q", v)
+	}
+}
+
+func TestRecoverSwap(t *testing.T) {
+	setup(t, "1.0")
+	os.Rename(appDir, oldDir())
+	recoverSwap()
+	if got := readyVersion(appDir); got != "1.0" {
+		t.Errorf("undo gave %q", got)
+	}
+	os.Rename(appDir, oldDir())
+	makeVersion(t, newDir(), "2.0")
+	recoverSwap()
+	if got := readyVersion(appDir); got != "2.0" {
+		t.Errorf("finish gave %q", got)
 	}
 }

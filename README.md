@@ -15,7 +15,7 @@ There are two launchers. Put either one on a USB drive and double-click it.
 | Needs | Internet for the first download | Edge, Chrome or Brave on the PC |
 | Desktop features (Code, MCP, extensions) | Yes, except Cowork | No |
 | Speed on a slow USB | Slower to open | Fast |
-| Status | Tested in a Windows emulator only | Tested in a Windows emulator only |
+| Status | Tested on Windows 11 | Tested in a Windows emulator only |
 
 ## Quick start
 

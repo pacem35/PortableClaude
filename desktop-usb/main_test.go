@@ -146,6 +146,49 @@ func TestDownloadContinues(t *testing.T) {
 	}
 }
 
+func TestUnpackingContinues(t *testing.T) {
+	setup(t, "1.0")
+	var ranges []string
+	s := servePackage(t, &ranges)
+	pkg := filepath.Join(root, "p.msix")
+	if err := download(s.URL, pkg); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(root, "out")
+	if err := extract(pkg, dst); err != nil {
+		t.Fatal(err)
+	}
+	done, damaged := filepath.Join(dst, "resources", "@ant", "x.js"), filepath.Join(dst, "claude.exe")
+	past := time.Now().Add(-time.Hour)
+	os.Chtimes(done, past, past)
+	os.WriteFile(damaged, []byte("bad app"), 0o644) // same size, wrong content
+	if err := extract(pkg, dst); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(done); time.Since(st.ModTime()) < 30*time.Minute {
+		t.Error("a finished file was unpacked again")
+	}
+	if b, _ := os.ReadFile(damaged); string(b) != "new app" {
+		t.Errorf("a damaged file was kept: %q", b)
+	}
+}
+
+func TestStageDropsOtherVersion(t *testing.T) {
+	setup(t, "1.0")
+	os.MkdirAll(newDir(), 0o755)
+	os.WriteFile(filepath.Join(newDir(), unpackingFile), []byte("1.5"), 0o644)
+	os.WriteFile(filepath.Join(newDir(), "old.txt"), nil, 0o644)
+	var ranges []string
+	if err := stage(servePackage(t, &ranges).URL, "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"old.txt", unpackingFile} {
+		if _, err := os.Stat(filepath.Join(newDir(), n)); err == nil {
+			t.Errorf("%s was kept", n)
+		}
+	}
+}
+
 func TestBadSignatureKeepsCurrent(t *testing.T) {
 	setup(t, "1.0")
 	verifySigned = func(string) error { return errors.New("bad") }

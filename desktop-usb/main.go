@@ -5,10 +5,13 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
+	"compress/flate"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/url"
@@ -203,14 +206,42 @@ func download(u, dst string) error {
 	return f.Close()
 }
 
+// chunk is how much is read or written at once. The package and the unpacked
+// files are on the same slow drive, where small alternating pieces crawl.
+const chunk = 8 << 20
+
+// alreadyUnpacked reports whether out holds exactly this package entry, from
+// an earlier try that was cut off.
+func alreadyUnpacked(e *zip.File, out string) bool {
+	f, err := os.Open(out)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || uint64(st.Size()) != e.UncompressedSize64 {
+		return false
+	}
+	h := crc32.NewIEEE()
+	if _, err := io.CopyBuffer(h, struct{ io.Reader }{f}, make([]byte, 1<<20)); err != nil {
+		return false
+	}
+	return h.Sum32() == e.CRC32
+}
+
 // extract unpacks only the app/ folder. MSIX names are percent-encoded.
-func extract(pkg, dst string) error {
+// Files that are already there and complete are kept.func extract(pkg, dst string) error {
 	z, err := zip.OpenReader(pkg)
 	if err != nil {
 		return err
 	}
 	defer z.Close()
-	p := &progress{label: "Unpacking  ", last: -1}
+	z.RegisterDecompressor(zip.Deflate, func(r io.Reader) io.ReadCloser {
+		return flate.NewReader(bufio.NewReaderSize(r, chunk))
+	})
+	z.RegisterDecompressor(zip.Store, func(r io.Reader) io.ReadCloser {
+		return io.NopCloser(bufio.NewReaderSize(r, chunk))
+	})
+	w := bufio.NewWriterSize(nil, chunk)	p := &progress{label: "Unpacking  ", last: -1}
 	for _, e := range z.File {
 		if strings.HasPrefix(e.Name, "app/") {
 			p.total += int64(e.UncompressedSize64)
@@ -231,8 +262,11 @@ func extract(pkg, dst string) error {
 		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 			return err
 		}
-		in, err := e.Open()
-		if err != nil {
+		if alreadyUnpacked(e, out) {
+			p.add(int64(e.UncompressedSize64))
+			continue
+		}
+		in, err := e.Open()		if err != nil {
 			return err
 		}
 		f, err := os.Create(out)
@@ -240,8 +274,11 @@ func extract(pkg, dst string) error {
 			in.Close()
 			return err
 		}
-		_, err = io.Copy(f, io.TeeReader(in, p)) // zip reader checks the CRC
-		in.Close()
+		w.Reset(f)
+		_, err = io.Copy(w, io.TeeReader(in, p)) // zip reader checks the CRC
+		if err == nil {
+			err = w.Flush()
+		}		in.Close()
 		if err == nil {
 			err = f.Sync() // the drive may be pulled soon after
 		}
@@ -290,6 +327,8 @@ func freeSpace(dir string) uint64 {
 
 const versionFile = "usb-version.txt"
 
+// unpackingFile names the version being unpacked, so it can be continued.
+const unpackingFile = "usb-unpacking.txt"
 func newDir() string { return appDir + ".new" }
 func oldDir() string { return appDir + ".old" }
 
@@ -333,8 +372,10 @@ func stage(pkgURL, version string) error {
 	}
 	pkg, tmp := appDir+"."+version+".msix", newDir()
 	removePackages(filepath.Base(pkg))
-	if err := os.RemoveAll(tmp); err != nil {
-		return err
+	if b, _ := os.ReadFile(filepath.Join(tmp, unpackingFile)); string(b) != version {
+		if err := os.RemoveAll(tmp); err != nil {
+			return err
+		}
 	}
 	if _, err := os.Stat(pkg); err != nil {
 		if err := download(pkgURL, pkg+".part"); err != nil {
@@ -349,18 +390,26 @@ func stage(pkgURL, version string) error {
 		os.Remove(pkg)
 		return err
 	}
-	err := extract(pkg, tmp)
-	if err == nil {
-		err = verifySigned(filepath.Join(tmp, "claude.exe"))
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return err
 	}
-	if err == nil {
-		err = writeSynced(filepath.Join(tmp, versionFile), version)
+	if err := writeSynced(filepath.Join(tmp, unpackingFile), version); err != nil {
+		return err
+	}
+	if err := extract(pkg, tmp); err != nil {
+		return err // continued on the next try
+	}
+	if err := verifySigned(filepath.Join(tmp, "claude.exe")); err != nil {
+		os.RemoveAll(tmp)
+		os.Remove(pkg)
+		return err
+	}
+	os.Remove(filepath.Join(tmp, unpackingFile))
+	if err := writeSynced(filepath.Join(tmp, versionFile), version); err != nil {
+		return err
 	}
 	os.Remove(pkg)
-	if err != nil {
-		os.RemoveAll(tmp)
-	}
-	return err
+	return nil
 }
 
 func writeSynced(name, s string) error {

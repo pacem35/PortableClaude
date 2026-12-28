@@ -10,10 +10,22 @@ and downloads the `.msix` (a zip file) to the USB.
 
 It unpacks only the `app/` folder into `ClaudeDesktopApp.new`, decoding the
 percent-encoded names MSIX uses (`%40ant` becomes `@ant`) and refusing any path
-that would escape the folder. Before swapping it into place it runs PowerShell's
-`Get-AuthenticodeSignature` on `claude.exe` and requires a valid signature from
-Anthropic. The folder is replaced in one rename, so a failed update keeps the
-old version.
+that would escape the folder. It runs PowerShell's `Get-AuthenticodeSignature` on the
+whole package before unpacking, and on `claude.exe` after, and requires a valid
+signature from Anthropic both times.
+
+### Updates
+Claude's own updater only works in an installed copy, so the launcher does it. A minute
+after Claude opens, and every four hours after that, it compares the version in the
+download link with `usb-version.txt`. A newer one is downloaded (continuing a partial
+`.msix.part` if there is one), checked and unpacked into `ClaudeDesktopApp.new`.
+`usb-version.txt` is written there last, so an unfinished folder is never used.
+
+Once Claude has been closed for five seconds and the registry is tidied, the launcher
+renames `ClaudeDesktopApp` to `.old` and `.new` to `ClaudeDesktopApp`. If the drive is
+pulled in between, the next start finishes or undoes the swap. Double-clicking the
+launcher while an update is waiting offers to reopen Claude after quitting. What happened
+is written to `ClaudeDesktopData\updates.log`.
 
 ### Running from a folder
 Claude Desktop is an Electron app. Outside its MSIX install it runs as an
@@ -26,8 +38,8 @@ ClaudeDesktopApp\claude.exe --user-data-dir=<USB>\ClaudeDesktopData\<PC>_<user>
 
 Each PC and Windows user gets its own data folder, because Windows encrypts
 saved sign-ins with a key that only works on the PC that saved them. The app
-notices it isn't installed and turns off its own auto-updater, which is why the
-launcher checks for updates itself.
+notices it isn't installed (it looks for an `update.exe` in the folder above) and
+turns off its own auto-updater.
 
 ### The sign-in bridge
 Signing in happens in the browser, which hands you back to the app through a

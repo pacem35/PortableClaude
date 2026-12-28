@@ -29,6 +29,10 @@ Read `docs/how-it-works.md` in the repo before changing the bridge or cleanup.
   only accept `https://downloads.claude.ai/...` package links.
 - Don't claim it hides use of the PC; Windows and the browser keep their own records.
   Don't add anything aimed at evading a workplace's IT controls.
+- **An update must never replace a working copy until it is complete and verified.**
+  `usb-version.txt` is written last in `ClaudeDesktopApp.new`; swap only while Claude is closed.
+- **Don't fake an installed copy** (for example with a stand-in `update.exe`) to make Claude's
+  own Update button work: the app could then try to install itself on the PC.
 
 ## Building
 

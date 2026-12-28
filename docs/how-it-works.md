@@ -20,6 +20,7 @@ after Claude opens, and every four hours after that, it compares the version in 
 download link with `usb-version.txt`. A newer one is downloaded (continuing a partial
 `.msix.part` if there is one), checked and unpacked into `ClaudeDesktopApp.new`.
 `usb-version.txt` is written there last, so an unfinished folder is never used.
+Unpacking that was cut off continues with the files that aren't complete yet.
 
 Once Claude has been closed for five seconds and the registry is tidied, the launcher
 renames `ClaudeDesktopApp` to `.old` and `.new` to `ClaudeDesktopApp`. If the drive is
@@ -78,15 +79,21 @@ Both `.exe` files are flagged `IMAGE_FILE_REMOVABLE_RUN_FROM_SWAP`
 memory when it is started from removable media.
 
 ## Testing so far
-Tested under Wine on Linux, not yet on real Windows:
+Tested on Windows 11 with version 1.2.0 of the desktop launcher, on a slow FAT32 USB drive:
 
-- Download, unpack and folder swap with the real package. (Wine can't run the
-  signature check, so it stops there.)
-- The real app starting from the USB folder with its data there.
+- A real sign-in, and an update from Claude 19.39161.4 to 20.3155.1.
+- Continuing the download after Claude was closed partway through.
+- Anthropic's signature on the whole package and on `claude.exe`.
+- Switching versions after closing Claude, and reopening it when asked to.
+
+Unpacking took about ten minutes on that drive, in the background.
+
+Tested under Wine on Linux with earlier versions:
+
 - The bridge forwarding a `claude://` link with the right data folder, and
   cleanup restoring another program's entry and removing the app's own.
 - Cleanup with a different drive letter.
 - No new files on the PC's drive after a run.
 
-Not yet tested: a real sign-in, the app's window, the speed gain, and a dropped
-connection during download.
+Covered by unit tests only: continuing an interrupted unpacking, and recovering when the
+drive is pulled during the switch. Not yet tested: the speed gain from preloading.

@@ -20,13 +20,18 @@ There are two launchers. Put either one on a USB drive and double-click it.
 ## Quick start
 
 1. Download the `.exe` from [Releases](../../releases), or build it (below).
-2. Copy it to a USB drive. For the desktop version, use a USB 3 drive with at least 1.5 GB free.
+2. Copy it to a USB drive. For the desktop version, use a USB 3 drive with at least 2.5 GB free.
 3. Double-click it.
    - Windows may say **"Windows protected your PC"** because the file isn't code-signed.
      Choose **More info**, then **Run anyway**.
    - **Claude Desktop USB** asks before downloading the official app from Anthropic
      (about 320 MB) onto the USB. It checks Anthropic's signature before using it.
 4. Sign in. You sign in once on each PC, because Windows ties saved sign-ins to one PC.
+
+**Updates:** the desktop version updates itself. It downloads new versions in the
+background while Claude is open and switches to them after you quit. Always open it with
+**Claude Desktop USB.exe**, not `claude.exe` or a shortcut to it: Claude's own Update
+button doesn't work in a copy that isn't installed.
 
 **Before unplugging:** quit Claude from its icon by the clock (closing the window
 can leave it running), wait about 10 seconds, then eject the drive.
@@ -47,6 +52,7 @@ department's approval before using it on one.
 ## What doesn't work
 
 - **Cowork** needs a Windows service that only an administrator install can set up.
+- **Claude's own Update button.** The launcher does the updating instead.
 - **Faster replies:** Claude's answers are generated on Anthropic's servers, so the PC doesn't change their speed.
 - **PCs that already have Claude installed:** use the installed app there, since the two compete for the sign-in link.
 - Only 64-bit Windows 10 (2004) or later is supported.

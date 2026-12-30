@@ -6,7 +6,19 @@ Run Claude for Windows from a USB drive, with nothing installed on the PC.
 > Anthropic doesn't offer a portable Claude Desktop, so an app update can break
 > this at any time.
 
-There are two launchers. Put either one on a USB drive and double-click it.
+## Download
+
+**[⬇ Download Claude Desktop USB](https://github.com/pacem35/PortableClaude/releases/latest/download/Claude-Desktop-USB.exe)** (7 MB, for Windows)
+
+This is the ready-to-use app. There is nothing to build or install: put it on a USB
+drive and double-click it.
+
+On a slow USB drive, or if you only need chat, use the smaller
+[Claude USB](https://github.com/pacem35/PortableClaude/releases/latest/download/Claude-USB.exe) (2 MB) instead.
+
+GitHub also adds "Source code" files to every release. You don't need them.
+
+## Which one to choose
 
 | | **Claude Desktop USB** (`desktop-usb/`) | **Claude USB** (`web-launcher/`) |
 |---|---|---|
@@ -19,18 +31,19 @@ There are two launchers. Put either one on a USB drive and double-click it.
 
 ## Quick start
 
-1. Download the `.exe` from [Releases](../../releases), or build it (below).
+1. Download one of the apps above.
 2. Copy it to a USB drive. For the desktop version, use a USB 3 drive with at least 2.5 GB free.
 3. Double-click it.
    - Windows may say **"Windows protected your PC"** because the file isn't code-signed.
      Choose **More info**, then **Run anyway**.
-   - **Claude Desktop USB** asks before downloading the official app from Anthropic
-     (about 320 MB) onto the USB. It checks Anthropic's signature before using it.
+   - The first time only, **Claude Desktop USB** asks before downloading the official app
+     from Anthropic (about 320 MB) onto the USB, then unpacks it. This can take 10 minutes
+     or more on a slow drive. It checks Anthropic's signature before using it.
 4. Sign in. You sign in once on each PC, because Windows ties saved sign-ins to one PC.
 
 **Updates:** the desktop version updates itself. It downloads new versions in the
 background while Claude is open and switches to them after you quit. Always open it with
-**Claude Desktop USB.exe**, not `claude.exe` or a shortcut to it: Claude's own Update
+the launcher you downloaded, not `claude.exe` or a shortcut to it: Claude's own Update
 button doesn't work in a copy that isn't installed.
 
 **Before unplugging:** quit Claude from its icon by the clock (closing the window
@@ -57,7 +70,9 @@ department's approval before using it on one.
 - **PCs that already have Claude installed:** use the installed app there, since the two compete for the sign-in link.
 - Only 64-bit Windows 10 (2004) or later is supported.
 
-## Building
+## For developers: building from source
+
+You only need this to change the code. To use the app, [download it](#download).
 
 Requires [Go](https://go.dev/dl/) 1.26 or later and Python 3. Works on Linux,
 macOS or Windows (Git Bash); no Windows machine is needed to build.
@@ -69,7 +84,7 @@ cd desktop-usb && GOOS=windows go test ./...   # tests run on Windows (or under 
 
 Every push and pull request is built by GitHub Actions. To release, publish a
 new release on GitHub (**Releases → Draft a new release**) with a tag such as
-`v1.1.1`. The workflow then builds both launchers on Windows and attaches them,
+`v1.2.1`. The workflow then builds both launchers on Windows and attaches them,
 with checksums, a couple of minutes later.
 
 ## Repository layout

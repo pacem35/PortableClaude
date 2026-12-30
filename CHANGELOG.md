@@ -7,6 +7,7 @@ Each launcher has its own version number.
 
 ### Changed
 - Releases are now made from GitHub's Releases page; the build attaches both launchers automatically.
+- The README now starts with direct downloads of the ready-to-use apps.
 
 ## [1.2.0] - 2026-12-27
 
